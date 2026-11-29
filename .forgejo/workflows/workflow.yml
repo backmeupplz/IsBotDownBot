@@ -31,3 +31,5 @@ jobs:
           bun run tsc --skipLibCheck &
           bun run lint &
           for job in $(jobs -p); do wait $job || exit 1; done
+      # Load every compiled module (all but the entry point) so a dependency that no longer resolves fails CI, not the deploy
+      - run: bun run smoke
