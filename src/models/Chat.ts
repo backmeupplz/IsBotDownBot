@@ -6,7 +6,7 @@ import {
   plugin,
   prop,
 } from '@typegoose/typegoose'
-import { FindOrCreate } from '@typegoose/typegoose/lib/defaultClasses'
+import FindOrCreate from '@/models/FindOrCreate'
 
 @plugin(findorcreate)
 export class Chat extends FindOrCreate {
