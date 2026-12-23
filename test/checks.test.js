@@ -34,7 +34,7 @@ const failures = [new FloodWaitError({ capture: 300 })]
 const peer = (id) => new Api.PeerUser({ userId: bigInt(id) })
 const page = (...dialogs) =>
   new Api.messages.DialogsSlice({
-    count: 3,
+    count: 4,
     dialogs: dialogs.map(
       ({ id, topMessage }) => new Api.Dialog({ peer: peer(id), topMessage })
     ),
@@ -54,7 +54,8 @@ const page = (...dialogs) =>
     users: dialogs.map(({ id }) => user(id)),
   })
 const requestedOffsets = []
-const dialogs = ({ offsetId, offsetDate, offsetPeer }) => {
+const dialogs = ({ folderId, offsetId, offsetDate, offsetPeer }) => {
+  if (folderId === 1) return page({ id: 104, topMessage: 0 })
   requestedOffsets.push(offsetId)
   if (!offsetId)
     return page(
@@ -83,6 +84,7 @@ Object.assign(TelegramClient.prototype, {
   },
   invoke: async (request) => dialogs(request),
   getEntity: async (username) => {
+    if (username === 'flood') throw new FloodWaitError({ capture: 300 })
     resolved.push(username)
     return user(200)
   },
@@ -96,6 +98,8 @@ Object.assign(TelegramClient.prototype, {
 
 const chats = require('../dist/models/Chat')
 chats.findChatsSubscribedToBot = async () => [{ telegramId: 7, language: 'en' }]
+const subscribers = new Map([['bot101', 2]])
+chats.countSubscribers = async () => subscribers
 const notified = []
 require('../dist/helpers/sendout').default = async (_, key) =>
   notified.push(key)
@@ -130,13 +134,15 @@ test('checks work after a restart', async (t) => {
     )
     allBots = back.slice(0, 2)
     await check()
-    assert.deepStrictEqual(sent, [100, 102])
+    assert.deepStrictEqual(sent.splice(0), [100, 102])
     allBots = back
     await check()
+    assert.deepStrictEqual(sent, [101, 100, 102]) // Most subscribers first
     assert.deepStrictEqual(requestedOffsets, [0, 9, 9, 5])
     assert.ok(back.every(({ isDown }) => !isDown))
     assert.deepStrictEqual(notified.splice(0), ['up', 'up', 'up'])
     assert.deepStrictEqual(resolved, [])
+    assert.ok(telegram.hasPeer(104)) // Archived
   })
 
   await t.test('coming back after a gap in checks is silent', async () => {
@@ -192,18 +198,33 @@ test('checks work after a restart', async (t) => {
     }
   )
 
-  await t.test('rare bots are limited and tried once a day', () => {
+  await t.test('rare bots are limited and tried once a day', async () => {
     const down = { isDown: true, downSince: ago(9), lastChecked: ago(9) }
     const bots = [
       bot(100),
       bot(101, down),
-      ...[301, 302, 303, 304].map((id) => bot(id, down)),
+      ...[301, 302].map((id) => bot(id, down)),
     ]
     const pick = () => pickBotsToCheck(bots).map((b) => b.telegramId)
-    assert.deepStrictEqual(pick(), [100, 101, 301, 302, 303])
-    assert.deepStrictEqual(pick(), [100, 304])
-    assert.deepStrictEqual(pick(), [100])
-    mock.timers.tick(day + 1)
-    assert.deepStrictEqual(pick(), [100, 101, 301, 302, 303])
+    assert.deepStrictEqual(pick(), [100, 101, 301])
+    mock.timers.tick(day / 2)
+    assert.deepStrictEqual(pick(), [100, 302])
+    mock.timers.tick(day)
+    assert.deepStrictEqual(pick(), [100, 101, 301]) // Tried the longest ago
+    bots.push(bot(303, down))
+    assert.deepStrictEqual(pick(), [100, 303]) // Never tried
+  })
+
+  await t.test('a flood wait pauses resolving for a day', async () => {
+    const pick = () =>
+      pickBotsToCheck([bot(401), bot(402)]).map((b) => b.telegramId)
+    allBots = [bot(401, { username: 'flood' })]
+    await check()
+    assert.deepStrictEqual(pick(), [])
+    mock.timers.tick(day / 2)
+    // A person's request does not start the day again
+    await assert.rejects(telegram.getEntityByUsername('flood'))
+    mock.timers.tick(day / 2 + 1)
+    assert.deepStrictEqual(pick(), [401]) // Kept its place
   })
 })

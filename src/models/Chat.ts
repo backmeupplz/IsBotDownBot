@@ -41,6 +41,14 @@ export function findChatsSubscribedToBot(bot: DocumentType<Bot>) {
   return ChatModel.find({ subscriptions: bot.username })
 }
 
+export async function countSubscribers() {
+  const counts = await ChatModel.aggregate<{ _id: string; count: number }>([
+    { $unwind: '$subscriptions' },
+    { $group: { _id: '$subscriptions', count: { $sum: 1 } } },
+  ])
+  return new Map(counts.map(({ _id, count }) => [_id, count]))
+}
+
 export function removeAllSubscriptionsToBot(bot: DocumentType<Bot>) {
   return ChatModel.updateMany(
     { subscriptions: bot.username },

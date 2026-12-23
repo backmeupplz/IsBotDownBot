@@ -77,37 +77,58 @@ async function withTimeout<T>(request: Promise<T>) {
 // with one request per 100 bots instead of a flood-limited contacts.resolveUsername for each.
 // Not client.getDialogs: it fails on one dialog without a message and loses everything loaded.
 // The next page is kept here, so a load cut short by an error goes on from the same place
-let nextPage = {
-  offsetDate: 0,
-  offsetId: 0,
-  offsetPeer: new Api.InputPeerEmpty() as Api.TypeInputPeer,
-}
-let dialogsLoaded = false
+// The main list and the archive are loaded apart: a request without a folder can miss dialogs
+const folders = [0, 1].map((folderId) => ({
+  folderId,
+  loaded: false,
+  total: 0,
+  seen: new Set<string>(),
+  nextPage: {
+    offsetDate: 0,
+    offsetId: 0,
+    offsetPeer: new Api.InputPeerEmpty() as Api.TypeInputPeer,
+  },
+}))
 export async function loadPeersFromDialogs() {
-  while (!dialogsLoaded) {
-    const page = await withTimeout(
-      client.invoke(
-        new Api.messages.GetDialogs({
-          ...nextPage,
-          excludePinned: !!nextPage.offsetId,
-          limit: 100,
-          hash: helpers.returnBigInt(0),
-        })
-      )
-    )
-    const next = 'users' in page && readDialogsPage(page)
-    dialogsLoaded =
-      !next ||
-      !(page instanceof Api.messages.DialogsSlice) ||
-      // Dates only go down: anything else would load the same pages again and again
-      (nextPage.offsetDate && next.offsetDate > nextPage.offsetDate) ||
-      (next.offsetId === nextPage.offsetId &&
-        next.offsetDate === nextPage.offsetDate)
-    if (dialogsLoaded) {
-      console.log(`Loaded ${peers.size} access hashes from dialogs`)
-    } else {
-      nextPage = next
+  for (const folder of folders) {
+    while (!folder.loaded) {
+      await loadDialogsPage(folder)
     }
+  }
+}
+
+async function loadDialogsPage(folder: (typeof folders)[number]) {
+  const { folderId, seen, nextPage } = folder
+  const page = await withTimeout(
+    client.invoke(
+      new Api.messages.GetDialogs({
+        ...nextPage,
+        folderId,
+        excludePinned: !!nextPage.offsetId,
+        limit: 100,
+        hash: helpers.returnBigInt(0),
+      })
+    )
+  )
+  let next: ReturnType<typeof readDialogsPage>
+  if ('dialogs' in page) {
+    next = readDialogsPage(page)
+    page.dialogs.forEach(({ peer }) => seen.add(utils.getPeerId(peer)))
+    folder.total ||= 'count' in page ? page.count : page.dialogs.length
+  }
+  folder.loaded =
+    !next ||
+    !(page instanceof Api.messages.DialogsSlice) ||
+    // Dates only go down: anything else would load the same pages again and again
+    (nextPage.offsetDate && next.offsetDate > nextPage.offsetDate) ||
+    (next.offsetId === nextPage.offsetId &&
+      next.offsetDate === nextPage.offsetDate)
+  if (folder.loaded) {
+    console.log(
+      `Read ${seen.size} of ${folder.total} dialogs in folder ${folderId}, ${peers.size} access hashes so far`
+    )
+  } else {
+    folder.nextPage = next
   }
 }
 
@@ -175,11 +196,32 @@ export async function sendStartToBot(id: number) {
   }
 }
 
+// People asking about new bots share this limit with the checker, so after hitting it the checker
+// leaves usernames alone for a day
+let resolvingPausedUntil = 0
+export function isResolvingPaused() {
+  return !client.connected || Date.now() < resolvingPausedUntil
+}
+
 export async function getEntityByUsername(username: string) {
   if (!client.connected) {
     throw new Error('client not connected')
   }
-  const entity = await withTimeout(client.getEntity(username))
-  rememberPeer(entity)
-  return entity
+  try {
+    const entity = await withTimeout(client.getEntity(username))
+    rememberPeer(entity)
+    return entity
+  } catch (error) {
+    if (error instanceof FloodWaitError) {
+      // Only the first one starts a day, or people's requests would extend the pause forever
+      const seconds = isResolvingPaused()
+        ? error.seconds
+        : Math.max(error.seconds, 24 * 60 * 60)
+      resolvingPausedUntil = Math.max(
+        resolvingPausedUntil,
+        Date.now() + seconds * 1000
+      )
+    }
+    throw error
+  }
 }
