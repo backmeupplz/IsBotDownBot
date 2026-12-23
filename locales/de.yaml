@@ -1,6 +1,7 @@
 name: German
 help: |
   Ich kann den online Status eines Bots überprüfen und verfolgen. Sende mir einfach einen Botnamen im Format @IsBotDownBot und ich prüfe, ob der Bot online ist. Möchtest du nicht mehr über den aktuellen Status eines Bots informiert werden, verwende /delete. Benutze /language um die Sprache zu ändern. Support: @borodutch_support.
+plaintext: "🔐 Plaintext: Passwortmanager"
 language: Bitte wähle eine Sprache.
 language_selected: Ich spreche nun Deutsch.
 no_username: Ich kann leider nichts finden.
