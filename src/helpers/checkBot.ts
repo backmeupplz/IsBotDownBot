@@ -6,7 +6,11 @@ import {
 } from '@/models/Chat'
 import { DocumentType } from '@typegoose/typegoose'
 import { InlineKeyboard } from 'grammy'
-import { getEntityByUsername, sendStartToBot } from '@/helpers/telegramClient'
+import {
+  getEntityByUsername,
+  hasPeer,
+  sendStartToBot,
+} from '@/helpers/telegramClient'
 import {
   isBotBeingChecked,
   markBotAsBeingChecked,
@@ -54,6 +58,9 @@ setInterval(() => {
   }
 }, intervalInSeconds * 1000)
 
+// Bots that are down for long are checked about once a day, see checker.ts
+const staleAfter = 3 * 24 * 60 * 60 * 1000
+
 export async function checkBotAndDoSendout(
   bot: DocumentType<Bot>,
   requester?: DocumentType<Chat>
@@ -65,17 +72,14 @@ export async function checkBotAndDoSendout(
   markBotAsBeingChecked(bot.telegramId)
   // Check bot
   try {
-    // Try to fix fetching id by username
-    if (!bot.fetchedIdByUsername) {
-      console.log(
-        `Fixing not being able to use entity for the bot ${bot.username}, ${bot.telegramId}`
-      )
+    // The bot has no dialog with the account yet
+    if (!hasPeer(bot.telegramId)) {
       await getEntityByUsername(bot.username)
-      bot.fetchedIdByUsername = true
-      await bot.save()
     }
     // Check if bot is alive
     const isBotAlive = await checkBotInternal(bot.telegramId)
+    // After a gap in checks nobody knows when the bot came back, so it's not news for subscribers
+    const isStale = Date.now() - bot.lastChecked.getTime() > staleAfter
     // Set last checked
     bot.lastChecked = new Date()
     if (isBotAlive && bot.isDown) {
@@ -85,6 +89,9 @@ export async function checkBotAndDoSendout(
       await bot.save()
       // Send status to requester
       await sendStatusToRequester(bot, requester)
+      if (isStale) {
+        return
+      }
       // Send status to other subscribers
       const chats = await findChatsSubscribedToBot(bot)
       await sendout(
@@ -136,7 +143,7 @@ export async function checkBotAndDoSendout(
         console.log(sendMainBotError.message)
       }
     }
-    console.error(error.message)
+    console.error(`@${bot.username}: ${error.message}`)
   } finally {
     // Release lock
     markBotAsNotBeingChecked(bot.telegramId)
@@ -175,13 +182,12 @@ function checkBotInternal(telegramId: number) {
   // eslint-disable-next-line no-async-promise-executor
   return new Promise<boolean>(async (res, rej) => {
     const promiseId = uuid()
-    promisesMap[promiseId] = {
-      res,
-      createdAt: Date.now(),
-      telegramId,
-    }
+    // The bot's time to answer starts once /start is sent: sending can wait out a flood limit
+    const check = { res, createdAt: Infinity, telegramId }
+    promisesMap[promiseId] = check
     try {
       await sendStartToBot(telegramId)
+      check.createdAt = Date.now()
     } catch (error) {
       delete promisesMap[promiseId]
       rej(error)
