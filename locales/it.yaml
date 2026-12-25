@@ -1,7 +1,7 @@
 name: Italiano
 help: |
   Posso controllare ad avvisarti se un bot è in funzione. Semplicemente mandami il nome del bot tipo @IsBotDownBot e controlleró se é funzionante. Se vuoi rimuovere l'iscrizione alle notifiche da un bot, usa il comando /delete. Usa /language per cambiare la lingua.
-plaintext: "🔐 Plaintext: gestore di password"
+plaintext: "🔐 Gestore di password post-quantistico"
 language: Sei pregato di selezionare una lingua.
 language_selected: Ora parlo italiano.
 no_username: Non ho trovato nulla con questo nome.
